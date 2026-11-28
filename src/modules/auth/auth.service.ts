@@ -8,21 +8,25 @@ import {
   createHash,
   createHmac,
   randomBytes,
+  randomUUID,
   scrypt as scryptCallback,
   timingSafeEqual,
 } from 'node:crypto';
 import { DataSource, IsNull, QueryFailedError } from 'typeorm';
+import type { EntityManager } from 'typeorm';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { User } from '../user/entities/user.entity';
 import { Role } from '../role/entities/role.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
-import type { AuthTokenResponse } from '../../types/auth.type';
+import type { AuthSession } from '../../types/auth.type';
 import type { AuthenticatedUser } from '../../types/authenticated-user/authenticated-user';
 
 const ACCESS_TOKEN_LIFETIME_SECONDS = 15 * 60;
 const REFRESH_TOKEN_LIFETIME_DAYS = 30;
 const SCRYPT_KEY_LENGTH = 64;
+const REFRESH_TOKEN_LIFETIME_MS =
+  REFRESH_TOKEN_LIFETIME_DAYS * 24 * 60 * 60 * 1000;
 
 function hashPassword(password: string, salt: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -49,6 +53,16 @@ function signAccessToken(user: User, secret: string): string {
     .digest('base64url');
 
   return `${unsignedToken}.${signature}`;
+}
+
+function getAccessTokenSecret(): string {
+  const secret = process.env.JWT_ACCESS_SECRET;
+  if (!secret) {
+    throw new InternalServerErrorException(
+      'JWT_ACCESS_SECRET is not configured',
+    );
+  }
+  return secret;
 }
 
 @Injectable()
@@ -85,22 +99,106 @@ export class AuthService {
     };
   }
 
-  async logout(refreshToken: string): Promise<void> {
-    const tokenHash = createHash('sha256').update(refreshToken).digest('hex');
+  async logout(refreshToken?: string): Promise<void> {
+    if (!refreshToken) {
+      return;
+    }
 
-    await this.dataSource
-      .getRepository(RefreshToken)
-      .update({ tokenHash, revokedAt: IsNull() }, { revokedAt: new Date() });
+    const tokenHash = createHash('sha256').update(refreshToken).digest('hex');
+    await this.dataSource.transaction(async (manager) => {
+      const refreshRepository = manager.getRepository(RefreshToken);
+      const sessionCandidate = await refreshRepository.findOne({
+        where: { tokenHash },
+      });
+
+      if (!sessionCandidate) {
+        return;
+      }
+
+      await this.lockRefreshSession(manager, sessionCandidate.sessionId);
+      const session = await refreshRepository.findOne({
+        where: { tokenHash },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (session) {
+        await refreshRepository.update(
+          { sessionId: session.sessionId, revokedAt: IsNull() },
+          { revokedAt: new Date() },
+        );
+      }
+    });
   }
 
-  async login(dto: LoginDto): Promise<AuthTokenResponse> {
-    const accessTokenSecret = process.env.JWT_ACCESS_SECRET;
+  async refresh(refreshToken: string): Promise<AuthSession> {
+    const accessTokenSecret = getAccessTokenSecret();
+    const tokenHash = createHash('sha256').update(refreshToken).digest('hex');
+    const now = new Date();
 
-    if (!accessTokenSecret) {
-      throw new InternalServerErrorException(
-        'JWT_ACCESS_SECRET is not configured',
+    const session = await this.dataSource.transaction(async (manager) => {
+      const refreshRepository = manager.getRepository(RefreshToken);
+      const tokenCandidate = await refreshRepository.findOne({
+        where: { tokenHash },
+      });
+
+      if (!tokenCandidate) {
+        return null;
+      }
+
+      await this.lockRefreshSession(manager, tokenCandidate.sessionId);
+      const currentToken = await refreshRepository.findOne({
+        where: { tokenHash },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!currentToken) {
+        return null;
+      }
+
+      if (currentToken.revokedAt || currentToken.expiresAt <= now) {
+        await refreshRepository.update(
+          { sessionId: currentToken.sessionId, revokedAt: IsNull() },
+          { revokedAt: now },
+        );
+        return null;
+      }
+
+      const user = await manager.getRepository(User).findOne({
+        where: { id: currentToken.userId },
+        relations: { role: { permissions: true } },
+      });
+
+      if (!user) {
+        await refreshRepository.update(
+          { sessionId: currentToken.sessionId, revokedAt: IsNull() },
+          { revokedAt: now },
+        );
+        return null;
+      }
+
+      currentToken.revokedAt = now;
+      await refreshRepository.save(currentToken);
+      const nextRefreshToken = await this.createRefreshToken(
+        manager,
+        user,
+        currentToken.sessionId,
       );
+
+      return {
+        accessToken: signAccessToken(user, accessTokenSecret),
+        refreshToken: nextRefreshToken,
+      };
+    });
+
+    if (!session) {
+      throw new UnauthorizedException('Invalid or expired refresh session');
     }
+
+    return session;
+  }
+
+  async login(dto: LoginDto): Promise<AuthSession> {
+    const accessTokenSecret = getAccessTokenSecret();
 
     const user = await this.dataSource
       .getRepository(User)
@@ -114,24 +212,10 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    const refreshToken = randomBytes(48).toString('base64url');
-    const refreshTokenHash = createHash('sha256')
-      .update(refreshToken)
-      .digest('hex');
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + REFRESH_TOKEN_LIFETIME_DAYS);
-
-    await this.dataSource.transaction(async (manager) => {
+    const refreshToken = await this.dataSource.transaction(async (manager) => {
       user.lastLoginAt = new Date();
       await manager.getRepository(User).save(user);
-      await manager.getRepository(RefreshToken).save({
-        userId: user.id,
-        user,
-        tokenHash: refreshTokenHash,
-        expiresAt,
-        revokedAt: null,
-        deviceInfo: null,
-      });
+      return this.createRefreshToken(manager, user, randomUUID());
     });
 
     return {
@@ -140,14 +224,8 @@ export class AuthService {
     };
   }
 
-  async register(dto: RegisterDto): Promise<AuthTokenResponse> {
-    const accessTokenSecret = process.env.JWT_ACCESS_SECRET;
-
-    if (!accessTokenSecret) {
-      throw new InternalServerErrorException(
-        'JWT_ACCESS_SECRET is not configured',
-      );
-    }
+  async register(dto: RegisterDto): Promise<AuthSession> {
+    const accessTokenSecret = getAccessTokenSecret();
 
     const userRepository = this.dataSource.getRepository(User);
     const roleRepository = this.dataSource.getRepository(Role);
@@ -173,13 +251,6 @@ export class AuthService {
 
     const salt = randomBytes(16).toString('hex');
     const passwordHash = await hashPassword(dto.password, salt);
-    const refreshToken = randomBytes(48).toString('base64url');
-    const refreshTokenHash = createHash('sha256')
-      .update(refreshToken)
-      .digest('hex');
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + REFRESH_TOKEN_LIFETIME_DAYS);
-
     try {
       const user = userRepository.create({
         firstName: dto.firstName,
@@ -195,22 +266,21 @@ export class AuthService {
         saltPass: null,
       });
 
-      const savedUser = await this.dataSource.transaction(async (manager) => {
-        const saved = await manager.getRepository(User).save(user);
-        await manager.getRepository(RefreshToken).save({
-          userId: saved.id,
-          user: saved,
-          tokenHash: refreshTokenHash,
-          expiresAt,
-          revokedAt: null,
-          deviceInfo: null,
-        });
-        return saved;
-      });
+      const savedSession = await this.dataSource.transaction(
+        async (manager) => {
+          const saved = await manager.getRepository(User).save(user);
+          const refreshToken = await this.createRefreshToken(
+            manager,
+            saved,
+            randomUUID(),
+          );
+          return { user: saved, refreshToken };
+        },
+      );
 
       return {
-        accessToken: signAccessToken(savedUser, accessTokenSecret),
-        refreshToken,
+        accessToken: signAccessToken(savedSession.user, accessTokenSecret),
+        refreshToken: savedSession.refreshToken,
       };
     } catch (error) {
       if (
@@ -225,6 +295,36 @@ export class AuthService {
 
       throw error;
     }
+  }
+
+  private async createRefreshToken(
+    manager: EntityManager,
+    user: User,
+    sessionId: string,
+  ): Promise<string> {
+    const token = randomBytes(48).toString('base64url');
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+
+    await manager.getRepository(RefreshToken).save({
+      userId: user.id,
+      user,
+      sessionId,
+      tokenHash,
+      expiresAt: new Date(Date.now() + REFRESH_TOKEN_LIFETIME_MS),
+      revokedAt: null,
+      deviceInfo: null,
+    });
+
+    return token;
+  }
+
+  private async lockRefreshSession(
+    manager: EntityManager,
+    sessionId: string,
+  ): Promise<void> {
+    await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      sessionId,
+    ]);
   }
 
   private async verifyPassword(
