@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
@@ -10,6 +11,8 @@ import {
 import { User } from '../../user/entities/user.entity';
 
 @Entity('notifications')
+@Index('IDX_notifications_user_created_at', ['userId', 'createdAt'])
+@Index('IDX_notifications_user_is_read', ['userId', 'isRead'])
 export class Notification {
   @PrimaryGeneratedColumn('uuid')
   id: string;
