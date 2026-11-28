@@ -8,10 +8,12 @@ export interface RegisterPayload {
 
 export interface AuthTokenResponse {
   accessToken: string;
-  refreshToken: string;
 }
 
-export type TokenPair = AuthTokenResponse;
+export interface AuthSession {
+  accessToken: string;
+  refreshToken: string;
+}
 
 export interface LoginPayload {
   email: string;

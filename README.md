@@ -57,6 +57,32 @@ $ pnpm run test:e2e
 $ pnpm run test:cov
 ```
 
+## Browser-session authentication
+
+The API exposes `POST /api/auth/login`, `POST /api/auth/register`,
+`POST /api/auth/refresh`, and `POST /api/auth/logout`. Login, registration,
+and refresh return only an `accessToken`. Refresh tokens are stored as hashes
+server-side and sent only in the HttpOnly `apulse_refresh` browser-session
+cookie. The cookie is scoped to `/api/auth`; production uses
+`SameSite=None; Secure` because the configured Vercel frontend and API are
+cross-site. It has no `Expires` or `Max-Age`, so browsers share the session
+cookie across tabs until the browser session ends. The frontend should keep
+the access token in `sessionStorage` only and must never store the refresh
+token in web storage.
+
+Set `CORS_ORIGINS` to a comma-separated allowlist of exact frontend origins.
+For production, set it to `https://apulse-web.vercel.app`; local development
+typically uses `http://localhost:3000`.
+Browser clients must use credentialed requests (for example Axios
+`withCredentials: true`); the backend only enables credentials for the
+configured origins. Refresh and logout also validate the `Origin` header.
+Apply pending database migrations before deploying this version; migrations
+are not run automatically in production.
+
+Some browsers block third-party cookies between separate `vercel.app` domains,
+even with these cookie attributes. A shared custom registrable domain or a
+same-origin API proxy is the recommended long-term deployment configuration.
+
 ## Resources
 
 Check out a few resources that may come in handy when working with NestJS:
