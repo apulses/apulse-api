@@ -50,10 +50,10 @@ export class User {
     name: 'salt_pass',
     type: 'varchar',
     length: 255,
-    nullable: true,
+    nullable: false,
     select: false,
   })
-  saltPass: string | null;
+  saltPass: string;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

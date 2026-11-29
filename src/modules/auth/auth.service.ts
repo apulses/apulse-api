@@ -203,18 +203,26 @@ export class AuthService {
     const user = await this.dataSource
       .getRepository(User)
       .createQueryBuilder('user')
-      .addSelect('user.password')
+      .addSelect(['user.password', 'user.saltPass'])
       .leftJoinAndSelect('user.role', 'role')
-      .where('LOWER(user.email) = :email', { email: dto.email.toLowerCase() })
+      .where('LOWER(user.email) = :email', {
+        email: dto.email.toLowerCase(),
+      })
       .getOne();
 
-    if (!user || !(await this.verifyPassword(dto.password, user.password))) {
+    if (
+      !user ||
+      !user.password ||
+      !user.saltPass ||
+      !(await this.verifyPassword(dto.password, user.password, user.saltPass))
+    ) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
     const refreshToken = await this.dataSource.transaction(async (manager) => {
       user.lastLoginAt = new Date();
       await manager.getRepository(User).save(user);
+
       return this.createRefreshToken(manager, user, randomUUID());
     });
 
@@ -257,13 +265,13 @@ export class AuthService {
         lastName: dto.lastName,
         name: `${dto.firstName} ${dto.lastName}`.trim(),
         email,
-        password: `scrypt$${salt}$${passwordHash.toString('hex')}`,
+        password: passwordHash.toString('hex'),
         phone: dto.phone ?? null,
         roleId: customerRole.id,
         role: customerRole,
         lastLoginAt: new Date(),
         avatar: null,
-        saltPass: null,
+        saltPass: salt,
       });
 
       const savedSession = await this.dataSource.transaction(
@@ -329,11 +337,10 @@ export class AuthService {
 
   private async verifyPassword(
     password: string,
-    storedPassword: string,
+    storedHash: string,
+    salt: string,
   ): Promise<boolean> {
-    const [algorithm, salt, storedHash] = storedPassword.split('$');
-
-    if (algorithm !== 'scrypt' || !salt || !storedHash) {
+    if (!storedHash || !salt) {
       return false;
     }
 
