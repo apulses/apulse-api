@@ -28,7 +28,7 @@ const SCRYPT_KEY_LENGTH = 64;
 const REFRESH_TOKEN_LIFETIME_MS =
   REFRESH_TOKEN_LIFETIME_DAYS * 24 * 60 * 60 * 1000;
 
-function hashPassword(password: string, salt: string): Promise<Buffer> {
+export function hashPassword(password: string, salt: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     scryptCallback(password, salt, SCRYPT_KEY_LENGTH, (error, derivedKey) => {
       if (error) reject(error);
@@ -83,6 +83,10 @@ export class AuthService {
       throw new UnauthorizedException('Invalid access token');
     }
 
+    return this.toAuthenticatedUser(user);
+  }
+
+  toAuthenticatedUser(user: User): AuthenticatedUser {
     return {
       id: user.id,
       firstName: user.firstName,
@@ -335,7 +339,7 @@ export class AuthService {
     ]);
   }
 
-  private async verifyPassword(
+  public async verifyPassword(
     password: string,
     storedHash: string,
     salt: string,
