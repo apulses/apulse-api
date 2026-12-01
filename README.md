@@ -83,6 +83,50 @@ Some browsers block third-party cookies between separate `vercel.app` domains,
 even with these cookie attributes. A shared custom registrable domain or a
 same-origin API proxy is the recommended long-term deployment configuration.
 
+## Role-based route authorization
+
+Use `@Roles(...)` to declare which role codes may access a controller or route,
+and `RolesGuard` to enforce that metadata. `RolesGuard` reads the authenticated
+user from `request.user`, so run `AccessTokenGuard` first to validate the Bearer
+access token and populate that property.
+
+```ts
+import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Roles } from '../../decorators/roles.decorator';
+import { RoleCode } from '../../types';
+import { AccessTokenGuard } from './guards/access-token.guard';
+import { RolesGuard } from './guards/roles.guard';
+
+@Controller('reports')
+export class ReportsController {
+  @Get()
+  @UseGuards(AccessTokenGuard, RolesGuard)
+  @Roles(RoleCode.ADMIN, RoleCode.SALES_MANAGER)
+  getReports() {
+    return [];
+  }
+}
+```
+
+Register both guards as providers in the module that owns the controller so
+NestJS can inject their dependencies:
+
+```ts
+@Module({
+  controllers: [ReportsController],
+  providers: [AccessTokenGuard, RolesGuard],
+})
+export class ReportsModule {}
+```
+
+`@Roles(...)` accepts one or more values from `RoleCode`. If placed on a
+controller class, it applies to all its routes; route-level `@Roles(...)`
+metadata overrides the class metadata. A request without a valid access token
+gets `401 Unauthorized`; an authenticated user with a role outside the allowed
+list gets `403 Forbidden`. Routes without `@Roles(...)` have no role
+restriction from `RolesGuard`, so include an authentication guard whenever the
+route must require a signed-in user.
+
 ## Resources
 
 Check out a few resources that may come in handy when working with NestJS:
