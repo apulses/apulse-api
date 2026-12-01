@@ -17,9 +17,8 @@ import { RegisterDto } from './dto/register.dto';
 import type { AuthTokenResponse } from '../../types/auth.type';
 import { LoginDto } from './dto/login.dto';
 import { AccessTokenGuard } from './guards/access-token.guard';
-import type { AuthenticatedUser } from '../../types/authenticated-user/authenticated-user';
+import { type AuthenticatedUser, type AuthenticatedRequest } from '../../types';
 import { getCorsOrigins } from '../../core/config/cors-config';
-import { type AuthenticatedRequest } from 'src/types';
 
 const REFRESH_COOKIE_NAME = 'apulse_refresh';
 const REFRESH_COOKIE_PATH = '/api/auth';

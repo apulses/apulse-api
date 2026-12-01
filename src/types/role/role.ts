@@ -1,3 +1,5 @@
+import type { Permission } from '../permission/permission';
+
 export const RoleCode = Object.freeze({
   SUPER_ADMIN: 'super_admin',
   ADMIN: 'admin',
@@ -5,9 +7,23 @@ export const RoleCode = Object.freeze({
   EMPLOYEE: 'employee',
   CUSTOMER: 'customer',
   LEAD: 'leads',
-});
+} as const);
 
-export const DEFAULT_ROLES = Object.freeze([
+export type RoleCode = (typeof RoleCode)[keyof typeof RoleCode];
+
+export interface Role {
+  id: string;
+  name: string;
+  code: RoleCode;
+  description: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  permissions?: Permission[];
+}
+
+export type DefaultRole = Pick<Role, 'name' | 'code' | 'description'>;
+
+export const DEFAULT_ROLES: readonly DefaultRole[] = Object.freeze([
   {
     name: 'Super Admin',
     code: RoleCode.SUPER_ADMIN,
