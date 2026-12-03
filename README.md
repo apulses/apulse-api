@@ -127,6 +127,22 @@ list gets `403 Forbidden`. Routes without `@Roles(...)` have no role
 restriction from `RolesGuard`, so include an authentication guard whenever the
 route must require a signed-in user.
 
+### Default roles and permissions
+
+The `SeedDefaultRolesAndPermissions` migration inserts the default roles and
+permissions declared in `src/types/role/role.ts` and
+`src/types/permission/permission.ts`. It skips codes that already exist, so it
+can run safely on databases that already contain some defaults. Production
+deployments must run pending migrations before starting the new API version:
+
+```bash
+pnpm migration:run:prod
+```
+
+This seeds the role and permission records; it does not assign permissions to
+roles. Add role-permission associations separately when defining the access
+policy for the application.
+
 ## Resources
 
 Check out a few resources that may come in handy when working with NestJS:
