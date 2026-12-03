@@ -1,0 +1,9 @@
+set -e
+
+echo "Running formatting on staged files..."
+pnpm  format
+
+echo "Running project checks..."
+pnpm check
+
+echo "Pre-commit checks passed!"
