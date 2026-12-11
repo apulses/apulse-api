@@ -14,9 +14,10 @@ import { UpdateCategoryDto } from './dto/update-category.dto';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from 'src/decorators/roles.decorator';
 import { RoleCode } from 'src/types';
+import { AccessTokenGuard } from '../auth/guards/access-token.guard';
 
 @Controller('category')
-@UseGuards(RolesGuard)
+@UseGuards(AccessTokenGuard, RolesGuard)
 export class CategoryController {
   constructor(private readonly categoryService: CategoryService) {}
 
