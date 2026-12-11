@@ -1,26 +1,119 @@
-import { Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateCategoryDto } from './dto/create-category.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Category } from './entities/category.entity';
+import { Repository } from 'typeorm';
+import { PaginationDto } from 'src/common/dto/pagination.dto';
+import { PaginatedResponse } from 'src/common/interfaces/paginated-response.interface';
+import { Product } from '../product/entities/product.entity';
 
 @Injectable()
 export class CategoryService {
-  create(createCategoryDto: CreateCategoryDto) {
-    return `This action adds a new category: ${JSON.stringify(createCategoryDto)}`;
+  constructor(
+    @InjectRepository(Category)
+    private readonly categoryRepo: Repository<Category>,
+    @InjectRepository(Product)
+    private readonly productRepo: Repository<Product>,
+  ) {}
+
+  async create(createCategoryDto: CreateCategoryDto): Promise<Category> {
+    const { name } = createCategoryDto;
+
+    const existingCategory = await this.categoryRepo.findOne({
+      where: { name: name.trim() },
+    });
+
+    if (existingCategory) {
+      throw new ConflictException('Category already exists');
+    }
+
+    const category = this.categoryRepo.create({
+      ...createCategoryDto,
+      name: name.trim(),
+    });
+
+    return this.categoryRepo.save(category);
   }
 
-  findAll() {
-    return `This action returns all category`;
+  async findAll(
+    paginationDto: PaginationDto,
+  ): Promise<PaginatedResponse<Category>> {
+    const { page, limit } = paginationDto;
+
+    const [categories, total] = await this.categoryRepo.findAndCount({
+      skip: (page - 1) * limit,
+      take: limit,
+      order: {
+        created_at: 'DESC',
+      },
+    });
+
+    return {
+      data: categories,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
   }
 
-  findOne(id: number) {
-    return `This action returns a #${id} category`;
+  async findOne(id: string): Promise<Category> {
+    const category = await this.categoryRepo.findOne({
+      where: { id },
+    });
+
+    if (!category) {
+      throw new NotFoundException('Category not found');
+    }
+
+    return category;
   }
 
-  update(id: number, updateCategoryDto: UpdateCategoryDto) {
-    return `This action updates a #${id} category: ${JSON.stringify(updateCategoryDto)}`;
+  async update(
+    id: string,
+    updateCategoryDto: UpdateCategoryDto,
+  ): Promise<Category> {
+    const category = await this.findOne(id);
+
+    if (updateCategoryDto.name !== undefined) {
+      const name = updateCategoryDto.name.trim();
+      const existingCategory = await this.categoryRepo.findOne({
+        where: { name },
+      });
+
+      if (existingCategory && existingCategory.id !== id) {
+        throw new ConflictException('Category already exists');
+      }
+
+      updateCategoryDto.name = name;
+    }
+
+    this.categoryRepo.merge(category, updateCategoryDto);
+    return this.categoryRepo.save(category);
   }
 
-  remove(id: number) {
-    return `This action removes a #${id} category`;
+  async remove(id: string): Promise<void> {
+    const category = await this.findOne(id);
+
+    const hasProducts = await this.productRepo.exists({
+      where: {
+        category: { id },
+      },
+    });
+
+    if (hasProducts) {
+      throw new ConflictException(
+        'Cannot delete a category while products are assigned to it.',
+      );
+    }
+
+    await this.categoryRepo.remove(category);
   }
 }
