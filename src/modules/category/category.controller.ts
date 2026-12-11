@@ -13,10 +13,10 @@ import { CategoryService } from './category.service';
 import { CreateCategoryDto } from './dto/create-category.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from 'src/decorators/roles.decorator';
-import { RoleCode } from 'src/types';
+import { Roles } from '../../decorators/roles.decorator';
+import { RoleCode } from '../../types';
 import { AccessTokenGuard } from '../auth/guards/access-token.guard';
-import { PaginationDto } from 'src/common/dto/pagination.dto';
+import { PaginationDto } from '../../common/dto/pagination.dto';
 
 @Controller('category')
 @UseGuards(AccessTokenGuard, RolesGuard)
